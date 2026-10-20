@@ -1,0 +1,181 @@
+import { AuditLogAction } from '@spalx/audit-log-pkg';
+import { GetAllRestQueryParams, RestFilterField, RestFilterFieldOperator, RestSortField } from '@spalx/rest-pkg';
+import { CorrelatedMessage, TransportAdapterName } from '@spalx/transport-pkg';
+
+import auditLogController from '@/controllers/audit-log.controller';
+import { createAuditLog } from '../factories/audit-log.factory';
+
+interface ListQuery {
+  page?: number;
+  limit?: number;
+  filters?: RestFilterField[];
+  sort?: RestSortField[];
+}
+
+function request(query: ListQuery): CorrelatedMessage<GetAllRestQueryParams> {
+  return CorrelatedMessage.create(
+    'c0ffee00-0000-4000-8000-000000000001',
+    AuditLogAction.GetLogs,
+    TransportAdapterName.HTTP,
+    { page: 1, limit: 50, fields: [], filters: [], sort: [], ...query }
+  );
+}
+
+async function listActions(query: ListQuery): Promise<string[]> {
+  const { results } = await auditLogController.getLogs(request(query));
+  return results.map((log) => log.action);
+}
+
+function filter(name: string, operator: RestFilterFieldOperator, values: string[]): RestFilterField {
+  return { name, operator, values } as RestFilterField;
+}
+
+// Four logs on four days, by two authors, with tokens the way api-gateway sends them (lowercased).
+async function seed(): Promise<void> {
+  await createAuditLog({
+    action: 'customer.create',
+    author: { id: 'u1', name: 'Dana' },
+    target_id: 'customer-1',
+    date: new Date('2026-10-15T08:00:00.000Z'),
+    tokens: ['dana levi', '0501111111'],
+  });
+  await createAuditLog({
+    action: 'customer.update',
+    author: { id: 'u2', name: 'Noa' },
+    target_id: 'customer-1',
+    date: new Date('2026-10-17T08:00:00.000Z'),
+    tokens: ['plan 200gb', '0501111111'],
+  });
+  await createAuditLog({
+    action: 'line.suspend',
+    author: { id: 'u1', name: 'Dana' },
+    target_id: 'customer-2',
+    date: new Date('2026-10-16T08:00:00.000Z'),
+    tokens: ['0522222222'],
+  });
+  await createAuditLog({
+    action: 'login',
+    author: { id: 'u2', name: 'Noa' },
+    date: new Date('2026-10-18T08:00:00.000Z'),
+  });
+}
+
+describe('Audit-log list against the database', () => {
+  beforeEach(async () => {
+    await seed();
+  });
+
+  describe('sorting and pagination', () => {
+    it('should list the newest date first by default', async () => {
+      expect(await listActions({})).toEqual(['login', 'customer.update', 'line.suspend', 'customer.create']);
+    });
+
+    it('should sort by a requested field', async () => {
+      expect(await listActions({ sort: [{ sort_by: 'action', sort_direction: 1 }] })).toEqual([
+        'customer.create',
+        'customer.update',
+        'line.suspend',
+        'login',
+      ]);
+    });
+
+    it('should return the requested page and the total count', async () => {
+      const { results, count } = await auditLogController.getLogs(request({ page: 2, limit: 3 }));
+
+      expect(results.map((log) => log.action)).toEqual(['customer.create']);
+      expect(count).toBe(4);
+    });
+
+    // The datasource skips pagination for a limit of -1, but the query schema refuses -1 first.
+    it('should refuse a limit of -1 before the datasource sees it', async () => {
+      await expect(auditLogController.getLogs(request({ limit: -1 }))).rejects.toMatchObject({
+        name: 'ZodError',
+        message: expect.stringContaining('limit must be greater than 0'),
+      });
+    });
+
+    // The query schema accepts a query without page or limit, but the datasource can't page it.
+    it('should fail on a query with no page and no limit', async () => {
+      const req = CorrelatedMessage.create(
+        'c0ffee00-0000-4000-8000-000000000001',
+        AuditLogAction.GetLogs,
+        TransportAdapterName.HTTP,
+        {} as GetAllRestQueryParams
+      );
+
+      await expect(auditLogController.getLogs(req)).rejects.toThrow('Provided "skip" value is not a number');
+    });
+
+    it('should return each log as its output, with an empty meta when none was saved', async () => {
+      const { results } = await auditLogController.getLogs(request({ limit: 1 }));
+
+      expect(results).toEqual([
+        { author: { id: 'u2', name: 'Noa' }, action: 'login', target_id: null, date: expect.any(Date), meta: {} },
+      ]);
+    });
+  });
+
+  describe('column filters', () => {
+    it.each<[string, RestFilterField, string[]]>([
+      [
+        'action',
+        filter('action', RestFilterFieldOperator.StartsWith, ['customer.']),
+        ['customer.update', 'customer.create'],
+      ],
+      [
+        'target_id',
+        filter('target_id', RestFilterFieldOperator.Equal, ['customer-1']),
+        ['customer.update', 'customer.create'],
+      ],
+      [
+        "the author's name",
+        filter('author', RestFilterFieldOperator.Equal, ['Dana']),
+        ['line.suspend', 'customer.create'],
+      ],
+      ['the day of date', filter('date', RestFilterFieldOperator.Equal, ['2026-10-16']), ['line.suspend']],
+      [
+        'a range of days',
+        filter('date', RestFilterFieldOperator.Between, ['2026-10-16', '2026-10-17']),
+        ['customer.update', 'line.suspend'],
+      ],
+    ])('should filter by %s', async (_label, condition, expected) => {
+      expect(await listActions({ filters: [condition] })).toEqual(expected);
+    });
+  });
+
+  describe('meta filter (searches the saved tokens)', () => {
+    it.each<[string, RestFilterFieldOperator, string, string[]]>([
+      ['Equal', RestFilterFieldOperator.Equal, 'Dana Levi', ['customer.create']],
+      [
+        'Equal with spaces around',
+        RestFilterFieldOperator.Equal,
+        '  0501111111  ',
+        ['customer.update', 'customer.create'],
+      ],
+      ['Unequal', RestFilterFieldOperator.Unequal, '0501111111', ['login', 'line.suspend']],
+      ['Contains', RestFilterFieldOperator.Contains, '200GB', ['customer.update']],
+      ['NotContains', RestFilterFieldOperator.NotContains, '050', ['login', 'line.suspend']],
+      ['StartsWith', RestFilterFieldOperator.StartsWith, '052', ['line.suspend']],
+      ['EndsWith', RestFilterFieldOperator.EndsWith, 'LEVI', ['customer.create']],
+    ])('should apply %s', async (_label, operator, value, expected) => {
+      expect(await listActions({ filters: [filter('meta', operator, [value])] })).toEqual(expected);
+    });
+
+    it('should apply no condition for an operator it does not support', async () => {
+      expect(await listActions({ filters: [filter('meta', RestFilterFieldOperator.In, ['dana levi'])] })).toHaveLength(
+        4
+      );
+    });
+
+    it('should combine a meta filter with a column filter', async () => {
+      expect(
+        await listActions({
+          filters: [
+            filter('meta', RestFilterFieldOperator.Equal, ['0501111111']),
+            filter('author', RestFilterFieldOperator.Equal, ['Noa']),
+          ],
+        })
+      ).toEqual(['customer.update']);
+    });
+  });
+});
