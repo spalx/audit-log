@@ -7,6 +7,7 @@ import appDataSource from '@/common/db/app-data-source';
 
 class AuditLogsDatasource extends Datasource<AuditLogEntity> {
   protected fieldMap: Record<string, string> = {
+    id: 'audit_log.id',
     action: 'audit_log.action',
     author: "audit_log.author->>'name'",
     target_id: 'audit_log.target_id',

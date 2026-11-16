@@ -1,7 +1,14 @@
 import { AuditLogAction } from '@spalx/audit-log-pkg';
-import { GetAllRestQueryParams, RestFilterField, RestFilterFieldOperator, RestSortField } from '@spalx/rest-pkg';
+import {
+  BadRequestError,
+  GetAllRestQueryParams,
+  RestFilterField,
+  RestFilterFieldOperator,
+  RestSortField,
+} from '@spalx/rest-pkg';
 import { CorrelatedMessage, TransportAdapterName } from '@spalx/transport-pkg';
 
+import appDataSource from '@/common/db/app-data-source';
 import auditLogController from '@/controllers/audit-log.controller';
 import { createAuditLog } from '../factories/audit-log.factory';
 
@@ -176,6 +183,49 @@ describe('Audit-log list against the database', () => {
           ],
         })
       ).toEqual(['customer.update']);
+    });
+  });
+
+  describe('declared names', () => {
+    it("should list one record's entries in id order", async () => {
+      const byId = await appDataSource.query<{ action: string }[]>(
+        `SELECT action FROM audit_logs WHERE target_id = $1 ORDER BY id`,
+        ['customer-1']
+      );
+
+      const actions = await listActions({
+        filters: [filter('target_id', RestFilterFieldOperator.Equal, ['customer-1'])],
+        sort: [{ sort_by: 'id', sort_direction: 1 }],
+      });
+
+      expect(actions).toHaveLength(2);
+      expect(actions).toEqual(byId.map((row) => row.action));
+    });
+
+    it('should pass a meta value that looks like SQL as a token to match', async () => {
+      expect(await listActions({ filters: [filter('meta', RestFilterFieldOperator.Equal, ["x' OR '1'='1"])] })).toEqual(
+        []
+      );
+    });
+
+    it('should refuse a crafted filter name', async () => {
+      const name = 'id = id OR 1=1 --';
+
+      const read = listActions({ filters: [filter(name, RestFilterFieldOperator.Equal, ['x'])] });
+
+      await expect(read).rejects.toThrow(new BadRequestError(`Unknown filter field ${name}`));
+    });
+
+    it('should refuse a sort name the database would run as SQL', async () => {
+      const read = listActions({ sort: [{ sort_by: '(SELECT 1)', sort_direction: 1 }] });
+
+      await expect(read).rejects.toThrow(new BadRequestError('Unknown sort field (SELECT 1)'));
+    });
+
+    it('should refuse a real column that is not offered', async () => {
+      const read = listActions({ filters: [filter('updated_at', RestFilterFieldOperator.LessThan, ['2100-01-01'])] });
+
+      await expect(read).rejects.toThrow(new BadRequestError('Unknown filter field updated_at'));
     });
   });
 });
