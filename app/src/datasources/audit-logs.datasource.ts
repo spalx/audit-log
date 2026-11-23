@@ -1,15 +1,26 @@
 import { Repository } from 'typeorm';
-import { GetAllRestQueryParams, RestFilterField, RestFilterFieldOperator } from '@spalx/rest-pkg';
+import { BadRequestError, GetAllRestQueryParams, RestFilterField, RestFilterFieldOperator } from '@spalx/rest-pkg';
+
+import { hashFilterValues } from '@/common/crypto/column-encryption';
+import { tokenHash } from '@/common/token-hash';
 
 import { Datasource } from './datasource';
 import AuditLogEntity from '@/entities/audit-log/audit-log.entity';
 import appDataSource from '@/common/db/app-data-source';
 
+const AUTHOR_ID_OPERATORS: RestFilterFieldOperator[] = [
+  RestFilterFieldOperator.Equal,
+  RestFilterFieldOperator.In,
+  RestFilterFieldOperator.NotIn,
+];
+
 class AuditLogsDatasource extends Datasource<AuditLogEntity> {
+  protected override encryptedSortFields = ['author', 'meta'];
+
   protected fieldMap: Record<string, string> = {
     id: 'audit_log.id',
     action: 'audit_log.action',
-    author: "audit_log.author->>'name'",
+    author_id: 'audit_log.author_id',
     target_id: 'audit_log.target_id',
     date: 'DATE(audit_log.date)',
     meta: 'audit_log.meta',
@@ -30,83 +41,30 @@ class AuditLogsDatasource extends Datasource<AuditLogEntity> {
   }
 
   protected override buildFilter(dbField: string, paramName: string, filter: RestFilterField): void {
-    const { name, operator, values } = filter;
-
-    if (name === 'meta') {
-      this.buildTokenFilter(operator, values, paramName);
+    if (filter.name === 'meta') {
+      this.buildTokenFilter(hashFilterValues(filter, tokenHash), paramName);
       return;
+    }
+
+    if (filter.name === 'author_id' && !AUTHOR_ID_OPERATORS.includes(filter.operator)) {
+      throw new BadRequestError('author_id can only be matched with Equal, In or NotIn');
     }
 
     super.buildFilter(dbField, paramName, filter);
   }
 
-  private buildTokenFilter(operator: RestFilterFieldOperator, values: unknown[], paramName: string): void {
-    const cleanValues = values.map((v) => (typeof v === 'string' ? v.toLowerCase().trim() : v));
+  // Tokens are stored as keyed hashes, so the details search compares hashes and matches whole values only.
+  private buildTokenFilter({ operator, values }: RestFilterField, paramName: string): void {
+    const negated = operator === RestFilterFieldOperator.Unequal || operator === RestFilterFieldOperator.NotIn;
+    const param = `val_${paramName}`;
 
-    switch (operator) {
-      case RestFilterFieldOperator.Equal:
-        this.builder.andWhere(
-          `EXISTS (
-        SELECT 1 FROM audit_logs_tokens t 
-        WHERE t.log_id = ${this.alias()}.id AND t.token_value = :val_${paramName}
+    this.builder.andWhere(
+      `${negated ? 'NOT ' : ''}EXISTS (
+        SELECT 1 FROM audit_logs_tokens t
+        WHERE t.log_id = ${this.alias()}.id AND t.token_value IN (:...${param})
       )`,
-          { [`val_${paramName}`]: cleanValues[0] }
-        );
-        break;
-
-      case RestFilterFieldOperator.Unequal:
-        this.builder.andWhere(
-          `NOT EXISTS (
-        SELECT 1 FROM audit_logs_tokens t 
-        WHERE t.log_id = ${this.alias()}.id AND t.token_value = :val_${paramName}
-      )`,
-          { [`val_${paramName}`]: cleanValues[0] }
-        );
-        break;
-
-      case RestFilterFieldOperator.Contains:
-        this.builder.andWhere(
-          `EXISTS (
-        SELECT 1 FROM audit_logs_tokens t 
-        WHERE t.log_id = ${this.alias()}.id AND t.token_value LIKE :val_${paramName}
-      )`,
-          { [`val_${paramName}`]: `%${cleanValues[0]}%` }
-        );
-        break;
-
-      case RestFilterFieldOperator.NotContains:
-        this.builder.andWhere(
-          `NOT EXISTS (
-        SELECT 1 FROM audit_logs_tokens t 
-        WHERE t.log_id = ${this.alias()}.id AND t.token_value LIKE :val_${paramName}
-      )`,
-          { [`val_${paramName}`]: `%${cleanValues[0]}%` }
-        );
-        break;
-
-      case RestFilterFieldOperator.StartsWith:
-        this.builder.andWhere(
-          `EXISTS (
-        SELECT 1 FROM audit_logs_tokens t 
-        WHERE t.log_id = ${this.alias()}.id AND t.token_value LIKE :val_${paramName}
-      )`,
-          { [`val_${paramName}`]: `${cleanValues[0]}%` }
-        );
-        break;
-
-      case RestFilterFieldOperator.EndsWith:
-        this.builder.andWhere(
-          `EXISTS (
-        SELECT 1 FROM audit_logs_tokens t 
-        WHERE t.log_id = ${this.alias()}.id AND t.token_value LIKE :val_${paramName}
-      )`,
-          { [`val_${paramName}`]: `%${cleanValues[0]}` }
-        );
-        break;
-
-      default:
-        break;
-    }
+      { [param]: values }
+    );
   }
 
   protected override defaultSortField(): string | null {

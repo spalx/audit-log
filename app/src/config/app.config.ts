@@ -14,6 +14,8 @@ const appConfig: IAppConfig = {
     password: process.env.DB_PASSWORD || '',
     host: process.env.DB_HOST || '',
     name: process.env.DB_NAME || '',
+    column_encryption_key: process.env.COLUMN_ENCRYPTION_KEY || '',
+    column_lookup_key: process.env.COLUMN_LOOKUP_KEY || '',
   },
 };
 

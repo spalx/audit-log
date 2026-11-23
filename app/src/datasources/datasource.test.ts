@@ -22,8 +22,9 @@ function buildBuilder(): FakeBuilder {
 }
 
 class ThingsDatasource extends Datasource<object> {
-  protected fieldMap: Record<string, string> = { id: 'thing.id', owner: 'owners.name' };
+  protected fieldMap: Record<string, string> = { id: 'thing.id', owner: 'owners.name', secret: 'thing.secret' };
   protected handledFilterNames: string[] = ['search'];
+  protected override encryptedSortFields = ['secret'];
 
   protected alias(): string {
     return 'thing';
@@ -206,6 +207,15 @@ describe('Datasource - unknown names', () => {
       expect(builder.getManyAndCount).not.toHaveBeenCalled();
     }
   );
+
+  it('should_refuse_to_sort_by_an_encrypted_field_before_any_query_runs', async () => {
+    // Act
+    const result = list({ sort: [{ sort_by: 'secret', sort_direction: 1 }] });
+
+    // Assert
+    await expect(result).rejects.toThrow(new BadRequestError('secret cannot be sorted: it is stored encrypted'));
+    expect(builder.orderBy).not.toHaveBeenCalled();
+  });
 
   it('should refuse an unknown name in a later sort entry too', async () => {
     const result = list({

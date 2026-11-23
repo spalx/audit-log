@@ -11,6 +11,7 @@ import BaseCommand from '@/commands/base.command';
 import CreateLogCommand from '@/commands/log/create-log.command';
 import GetLogsCommand from '@/commands/log/get-logs.command';
 import appDataSource from '@/common/db/app-data-source';
+import { columnKeys } from '@/common/crypto/column-keys';
 import appConfig from '@/config/app.config';
 import { logger } from '@spalx/common-loggers-pkg';
 
@@ -30,6 +31,9 @@ class App implements IAppPkg {
   }
 
   async init(): Promise<void> {
+    // Refuses to start without valid column keys, before a migration or a request can need them.
+    columnKeys();
+
     await appDataSource.initialize();
     await appDataSource.runMigrations();
 

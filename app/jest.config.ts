@@ -2,6 +2,9 @@ import type { Config } from 'jest';
 
 // Modules held to the coverage threshold. A module is added in the same change that adds its tests.
 const COVERED_MODULES = [
+  'src/common/crypto/column-keys.ts',
+  'src/common/crypto/column-encryption.ts',
+  'src/common/token-hash.ts',
   'src/datasources/datasource.ts',
   'src/app.ts',
   'src/config/app.config.ts',

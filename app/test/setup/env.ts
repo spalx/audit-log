@@ -11,6 +11,8 @@ const TEST_ENV: Record<string, string> = {
   DB_NAME: 'audit-log-test',
   BULL_DB_HOST: 'bull-db.invalid',
   BULL_DB_PORT: '6379',
+  COLUMN_ENCRYPTION_KEY: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
+  COLUMN_LOOKUP_KEY: 'ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100',
 };
 
 for (const [name, value] of Object.entries(TEST_ENV)) {

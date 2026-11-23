@@ -135,9 +135,19 @@ describe('Audit-log list against the database', () => {
         ['customer.update', 'customer.create'],
       ],
       [
-        "the author's name",
-        filter('author', RestFilterFieldOperator.Equal, ['Dana']),
+        "the author's id",
+        filter('author_id', RestFilterFieldOperator.Equal, ['u1']),
         ['line.suspend', 'customer.create'],
+      ],
+      [
+        'a list of author ids',
+        filter('author_id', RestFilterFieldOperator.In, ['u1', 'u2']),
+        ['login', 'customer.update', 'line.suspend', 'customer.create'],
+      ],
+      [
+        'every author but one',
+        filter('author_id', RestFilterFieldOperator.NotIn, ['u1']),
+        ['login', 'customer.update'],
       ],
       ['the day of date', filter('date', RestFilterFieldOperator.Equal, ['2026-10-16']), ['line.suspend']],
       [
@@ -151,27 +161,32 @@ describe('Audit-log list against the database', () => {
   });
 
   describe('meta filter (searches the saved tokens)', () => {
-    it.each<[string, RestFilterFieldOperator, string, string[]]>([
-      ['Equal', RestFilterFieldOperator.Equal, 'Dana Levi', ['customer.create']],
+    it.each<[string, RestFilterFieldOperator, string[], string[]]>([
+      ['Equal', RestFilterFieldOperator.Equal, ['Dana Levi'], ['customer.create']],
       [
         'Equal with spaces around',
         RestFilterFieldOperator.Equal,
-        '  0501111111  ',
+        ['  0501111111  '],
         ['customer.update', 'customer.create'],
       ],
-      ['Unequal', RestFilterFieldOperator.Unequal, '0501111111', ['login', 'line.suspend']],
-      ['Contains', RestFilterFieldOperator.Contains, '200GB', ['customer.update']],
-      ['NotContains', RestFilterFieldOperator.NotContains, '050', ['login', 'line.suspend']],
-      ['StartsWith', RestFilterFieldOperator.StartsWith, '052', ['line.suspend']],
-      ['EndsWith', RestFilterFieldOperator.EndsWith, 'LEVI', ['customer.create']],
-    ])('should apply %s', async (_label, operator, value, expected) => {
-      expect(await listActions({ filters: [filter('meta', operator, [value])] })).toEqual(expected);
+      ['Unequal', RestFilterFieldOperator.Unequal, ['0501111111'], ['login', 'line.suspend']],
+      ['In', RestFilterFieldOperator.In, ['dana levi', '0522222222'], ['line.suspend', 'customer.create']],
+      ['NotIn', RestFilterFieldOperator.NotIn, ['0501111111', '0522222222'], ['login']],
+    ])('should apply %s to whole values', async (_label, operator, values, expected) => {
+      expect(await listActions({ filters: [filter('meta', operator, values)] })).toEqual(expected);
     });
 
-    it('should apply no condition for an operator it does not support', async () => {
-      expect(await listActions({ filters: [filter('meta', RestFilterFieldOperator.In, ['dana levi'])] })).toHaveLength(
-        4
-      );
+    it.each([
+      [RestFilterFieldOperator.Contains],
+      [RestFilterFieldOperator.NotContains],
+      [RestFilterFieldOperator.StartsWith],
+      [RestFilterFieldOperator.EndsWith],
+    ])('should_refuse_%p_because_tokens_are_matched_exactly', async (operator) => {
+      // Act
+      const read = listActions({ filters: [filter('meta', operator, ['ab12'])] });
+
+      // Assert
+      await expect(read).rejects.toThrow(new BadRequestError('meta can only be matched exactly'));
     });
 
     it('should combine a meta filter with a column filter', async () => {
@@ -179,10 +194,41 @@ describe('Audit-log list against the database', () => {
         await listActions({
           filters: [
             filter('meta', RestFilterFieldOperator.Equal, ['0501111111']),
-            filter('author', RestFilterFieldOperator.Equal, ['Noa']),
+            filter('author_id', RestFilterFieldOperator.Equal, ['u2']),
           ],
         })
       ).toEqual(['customer.update']);
+    });
+  });
+
+  describe('encrypted fields', () => {
+    it.each([['author'], ['meta']])('should_refuse_to_sort_by_%s', async (field) => {
+      // Act
+      const read = listActions({ sort: [{ sort_by: field, sort_direction: 1 }] });
+
+      // Assert
+      await expect(read).rejects.toThrow(new BadRequestError(`${field} cannot be sorted: it is stored encrypted`));
+    });
+
+    it.each([
+      [RestFilterFieldOperator.Contains],
+      [RestFilterFieldOperator.StartsWith],
+      [RestFilterFieldOperator.Unequal],
+      [RestFilterFieldOperator.GreaterThan],
+    ])('should_refuse_%p_on_the_author_id', async (operator) => {
+      // Act
+      const read = listActions({ filters: [filter('author_id', operator, ['u1'])] });
+
+      // Assert
+      await expect(read).rejects.toThrow(new BadRequestError('author_id can only be matched with Equal, In or NotIn'));
+    });
+
+    it("should_refuse_to_filter_by_the_author's_name", async () => {
+      // Act
+      const read = listActions({ filters: [filter('author', RestFilterFieldOperator.Equal, ['Dana'])] });
+
+      // Assert
+      await expect(read).rejects.toThrow(new BadRequestError('Unknown filter field author'));
     });
   });
 

@@ -9,6 +9,8 @@ const CONFIG_VARIABLES = [
   'DB_PASSWORD',
   'DB_HOST',
   'DB_NAME',
+  'COLUMN_ENCRYPTION_KEY',
+  'COLUMN_LOOKUP_KEY',
 ] as const;
 
 type ConfigEnv = Partial<Record<(typeof CONFIG_VARIABLES)[number], string>>;
@@ -53,6 +55,8 @@ describe('appConfig', () => {
         DB_PASSWORD: 'audit-secret',
         DB_HOST: 'audit-db',
         DB_NAME: 'audit',
+        COLUMN_ENCRYPTION_KEY: 'enc-key',
+        COLUMN_LOOKUP_KEY: 'lookup-key',
       };
 
       // Act
@@ -62,7 +66,14 @@ describe('appConfig', () => {
       expect(config).toEqual({
         app: { port: 4050, host: 'audit' },
         bullDb: { host: 'audit-bull-db', port: 6380 },
-        db: { user: 'audit-user', password: 'audit-secret', host: 'audit-db', name: 'audit' },
+        db: {
+          user: 'audit-user',
+          password: 'audit-secret',
+          host: 'audit-db',
+          name: 'audit',
+          column_encryption_key: 'enc-key',
+          column_lookup_key: 'lookup-key',
+        },
       });
     });
   });
@@ -73,7 +84,14 @@ describe('appConfig', () => {
 
       expect(config.app.host).toBe('audit-log');
       expect(config.bullDb.host).toBe('audit-log-bull-db');
-      expect(config.db).toEqual({ user: '', password: '', host: '', name: '' });
+      expect(config.db).toEqual({
+        user: '',
+        password: '',
+        host: '',
+        name: '',
+        column_encryption_key: '',
+        column_lookup_key: '',
+      });
     });
 
     it('should use the default hosts when the variables are empty', async () => {

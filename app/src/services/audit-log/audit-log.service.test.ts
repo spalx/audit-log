@@ -3,6 +3,7 @@ import { LogDTO } from '@spalx/audit-log-pkg';
 import appDataSource from '@/common/db/app-data-source';
 import AuditLogEntity from '@/entities/audit-log/audit-log.entity';
 import AuditLogTokenEntity from '@/entities/audit-log-token/audit-log-token.entity';
+import { tokenHash } from '@/common/token-hash';
 import auditLogService from './audit-log.service';
 
 jest.mock('@/common/db/app-data-source', () => ({
@@ -66,7 +67,8 @@ describe('AuditLogService - createLog', () => {
       // Assert
       const log = savedLog();
       expect(log).toBeInstanceOf(AuditLogEntity);
-      expect(log.author).toEqual({ id: 'user-7', name: 'Dana' });
+      expect(log.author_id).toBe('user-7');
+      expect(log.author_name).toBe('Dana');
       expect(log.action).toBe('customer.update');
       expect(log.target_id).toBeUndefined();
       expect(log.date).toBeUndefined();
@@ -94,20 +96,36 @@ describe('AuditLogService - createLog', () => {
   });
 
   describe('should_insert_the_tokens_for_the_saved_log_when_there_are_some', () => {
-    it('should insert one row per token, ignoring duplicates, inside the same transaction', async () => {
+    it('should insert one hashed row per token, ignoring duplicates, inside the same transaction', async () => {
       // Act
-      await auditLogService.createLog(buildLog({ tokens: ['dana', '0501234567'] }));
+      await auditLogService.createLog(buildLog({ tokens: ['Dana ', '0501234567'] }));
 
       // Assert
       expect(appDataSource.transaction).toHaveBeenCalledTimes(1);
       expect(chain.insert).toHaveBeenCalledTimes(1);
       expect(chain.into).toHaveBeenCalledWith(AuditLogTokenEntity);
       expect(chain.values).toHaveBeenCalledWith([
-        { logId: SAVED_ID, tokenValue: 'dana' },
-        { logId: SAVED_ID, tokenValue: '0501234567' },
+        { logId: SAVED_ID, tokenValue: tokenHash('dana') },
+        { logId: SAVED_ID, tokenValue: tokenHash('0501234567') },
       ]);
       expect(chain.orIgnore).toHaveBeenCalledTimes(1);
       expect(chain.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('should_skip_tokens_that_hold_no_value', async () => {
+      // Act
+      await auditLogService.createLog(buildLog({ tokens: ['  ', '[object Object]', 'dana'] }));
+
+      // Assert
+      expect(chain.values).toHaveBeenCalledWith([{ logId: SAVED_ID, tokenValue: tokenHash('dana') }]);
+    });
+
+    it('should_insert_nothing_when_no_token_holds_a_value', async () => {
+      // Act
+      await auditLogService.createLog(buildLog({ tokens: ['', '[object object]'] }));
+
+      // Assert
+      expect(entityManager.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('should insert nothing for an empty token list', async () => {

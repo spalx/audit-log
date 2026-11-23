@@ -6,6 +6,7 @@ import { serviceDiscoveryService } from '@spalx/service-discovery-pkg';
 import { CorrelatedMessage, TransportAdapterName, transportService } from '@spalx/transport-pkg';
 
 import appDataSource from '@/common/db/app-data-source';
+import { columnKeys } from '@/common/crypto/column-keys';
 import CreateLogCommand from '@/commands/log/create-log.command';
 import GetLogsCommand from '@/commands/log/get-logs.command';
 import auditLogQueue from '@/queues/queues/audit-log.queue';
@@ -27,6 +28,8 @@ jest.mock('@/queues/workers/audit-log.worker', () => ({
   __esModule: true,
   default: { initialize: jest.fn(), close: jest.fn() },
 }));
+
+jest.mock('@/common/crypto/column-keys', () => ({ columnKeys: jest.fn() }));
 
 jest.mock('@/common/db/app-data-source', () => ({
   __esModule: true,
@@ -146,6 +149,7 @@ describe('App', () => {
         port: 3050,
       });
       const order = [
+        firstCall(columnKeys),
         firstCall(appDataSource.initialize),
         firstCall(appDataSource.runMigrations),
         firstCall(auditLogQueue.initialize),
@@ -153,6 +157,21 @@ describe('App', () => {
         firstCall(serviceDiscoveryService.registerService),
       ];
       expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
+    it('should refuse to start before connecting when the column keys are not valid', async () => {
+      // Arrange
+      const error = new Error('COLUMN_LOOKUP_KEY is not set');
+      jest.mocked(columnKeys).mockImplementationOnce(() => {
+        throw error;
+      });
+
+      // Act
+      const act = app.init?.();
+
+      // Assert
+      await expect(act).rejects.toBe(error);
+      expect(appDataSource.initialize).not.toHaveBeenCalled();
     });
 
     it('should not register when a migration fails', async () => {

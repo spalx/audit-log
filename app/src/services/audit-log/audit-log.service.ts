@@ -3,6 +3,7 @@ import { LogDTO } from '@spalx/audit-log-pkg';
 import AuditLogEntity from '@/entities/audit-log/audit-log.entity';
 import appDataSource from '@/common/db/app-data-source';
 import AuditLogTokenEntity from '@/entities/audit-log-token/audit-log-token.entity';
+import { tokenHash } from '@/common/token-hash';
 
 class AuditLogService {
   private get auditLogRepository() {
@@ -13,7 +14,8 @@ class AuditLogService {
     await appDataSource.transaction(async (transactionalEntityManager) => {
       const auditLog = new AuditLogEntity();
 
-      auditLog.author = data.author;
+      auditLog.author_id = data.author.id;
+      auditLog.author_name = data.author.name;
       auditLog.action = data.action;
 
       if (data.target_id) {
@@ -30,12 +32,12 @@ class AuditLogService {
 
       const savedLog = await transactionalEntityManager.save(AuditLogEntity, auditLog);
 
-      const isTokens = data?.tokens && data?.tokens?.length > 0;
+      const hashes = (data.tokens ?? []).map((token) => tokenHash(token)).filter((hash) => hash !== null);
 
-      if (isTokens) {
-        const tokensToInsert = data.tokens.map((token) => ({
+      if (hashes.length > 0) {
+        const tokensToInsert = hashes.map((hash) => ({
           logId: savedLog.id,
-          tokenValue: token,
+          tokenValue: hash,
         }));
 
         await transactionalEntityManager

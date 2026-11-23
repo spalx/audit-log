@@ -17,6 +17,8 @@ export abstract class Datasource<Entity, Output = Entity> {
   protected fieldMap: Record<string, string> = {};
   // Filter names a subclass takes out in transformFilters and applies itself.
   protected handledFilterNames: string[] = [];
+  // Fields stored encrypted: their order in the database says nothing, so sorting by them is refused.
+  protected encryptedSortFields: string[] = [];
   protected get globalFields(): string[] {
     return [];
   }
@@ -40,6 +42,9 @@ export abstract class Datasource<Entity, Output = Entity> {
     }
 
     sort.forEach(({ sort_by }) => {
+      if (sort_by && this.encryptedSortFields.includes(sort_by)) {
+        throw new BadRequestError(`${sort_by} cannot be sorted: it is stored encrypted`);
+      }
       if (sort_by && !this.column(sort_by)) {
         throw new BadRequestError(`Unknown sort field ${sort_by}`);
       }

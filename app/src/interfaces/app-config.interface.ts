@@ -12,5 +12,7 @@ export interface IAppConfig {
     password: string;
     host: string;
     name: string;
+    column_encryption_key: string;
+    column_lookup_key: string;
   };
 }

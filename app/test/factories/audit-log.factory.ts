@@ -1,6 +1,7 @@
 import appDataSource from '@/common/db/app-data-source';
 import AuditLogEntity from '@/entities/audit-log/audit-log.entity';
 import AuditLogTokenEntity from '@/entities/audit-log-token/audit-log-token.entity';
+import { tokenHash } from '@/common/token-hash';
 
 export interface AuditLogData {
   author?: { id: string; name: string };
@@ -8,26 +9,28 @@ export interface AuditLogData {
   target_id?: string;
   date?: Date;
   meta?: Record<string, unknown> | null;
-  // Stored as given. api-gateway sends tokens already lowercased and trimmed.
+  // Stored hashed, as the service stores them.
   tokens?: string[];
 }
 
 // Logs are saved directly rather than through the service, so each test can set every field and date.
 export async function createAuditLog(data: AuditLogData = {}): Promise<AuditLogEntity> {
+  const { author = { id: 'user-7', name: 'Dana' }, tokens, ...fields } = data;
   const log = await appDataSource.getRepository(AuditLogEntity).save(
     Object.assign(new AuditLogEntity(), {
-      author: { id: 'user-7', name: 'Dana' },
+      author_id: author.id,
+      author_name: author.name,
       action: 'customer.update',
       date: new Date('2026-10-18T08:00:00.000Z'),
       meta: null,
-      ...data,
+      ...fields,
     })
   );
 
-  if (data.tokens?.length) {
+  if (tokens?.length) {
     await appDataSource
       .getRepository(AuditLogTokenEntity)
-      .insert(data.tokens.map((tokenValue) => ({ logId: log.id, tokenValue })));
+      .insert(tokens.map((token) => ({ logId: log.id, tokenValue: tokenHash(token) as string })));
   }
 
   return log;

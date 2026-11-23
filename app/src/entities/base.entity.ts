@@ -1,4 +1,4 @@
-import { Column, PrimaryGeneratedColumn, CreateDateColumn, BaseEntity as TypeORMBaseEntity } from 'typeorm';
+import { PrimaryGeneratedColumn, CreateDateColumn, BaseEntity as TypeORMBaseEntity } from 'typeorm';
 
 export default abstract class BaseEntity extends TypeORMBaseEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -6,7 +6,4 @@ export default abstract class BaseEntity extends TypeORMBaseEntity {
 
   @CreateDateColumn()
   created_at!: Date;
-
-  @Column({ type: 'text', nullable: true })
-  meta!: Record<string, unknown> | null;
 }
