@@ -11,6 +11,7 @@ import CreateLogCommand from '@/commands/log/create-log.command';
 import GetLogsCommand from '@/commands/log/get-logs.command';
 import auditLogQueue from '@/queues/queues/audit-log.queue';
 import auditLogWorker from '@/queues/workers/audit-log.worker';
+import appConfig from '@/config/app.config';
 
 jest.mock('@/commands/log/create-log.command', () => {
   const execute = jest.fn();
@@ -184,9 +185,17 @@ describe('App', () => {
   });
 
   describe('App - shutdown', () => {
-    it('should deregister under the configured host, close the worker, then disconnect', async () => {
+    it('should deregister its own service name, whatever its host, close the worker, then disconnect', async () => {
+      // Arrange
+      const host = appConfig.app.host;
+      appConfig.app.host = 'audit-log-1.internal';
+
       // Act
-      await app.shutdown?.();
+      try {
+        await app.shutdown?.();
+      } finally {
+        appConfig.app.host = host;
+      }
 
       // Assert
       expect(serviceDiscoveryService.deregisterService).toHaveBeenCalledWith('audit-log');
