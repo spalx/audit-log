@@ -1,6 +1,6 @@
 import { httpLogger, kafkaLogger, logger } from '@spalx/common-loggers-pkg';
 
-import { redactSensitiveFields, redactSensitiveLogFields } from './log-redaction';
+import { createFieldRedactor, extraKeysFrom, redactSensitiveFields, redactSensitiveLogFields } from './log-redaction';
 
 interface FakeFormat {
   transform: jest.Mock;
@@ -27,11 +27,8 @@ const SENSITIVE_KEYS = [
   'mfa_code',
   'password',
   'card_number',
-  'ccno',
   'cvv',
-  'mycvv',
   'exp_date',
-  'expdate',
   'expiry',
   'expire_month',
   'expire_year',
@@ -115,6 +112,43 @@ describe('log-redaction - redactSensitiveFields', () => {
     expect(redactSensitiveFields(line)).toBe(
       '{"password":"[REDACTED]","ok":1,"token":"[REDACTED]","body":"{\\"cvv\\":\\"[REDACTED]\\"}"}'
     );
+  });
+});
+
+describe('log-redaction - a stack own keys', () => {
+  it('should_leave_a_key_alone_when_no_stack_lists_it', () => {
+    expect(redactSensitiveFields('{"card_ref":"4580","user":"u1"}')).toBe('{"card_ref":"4580","user":"u1"}');
+  });
+
+  it.each(['card_ref', 'card_code'])('should_mask_a_listed_key_when_a_stack_adds_it: %s', (key) => {
+    const redact = createFieldRedactor(['card_ref', 'card_code']);
+
+    expect(redact(`{"${key}":"value-1","user":"u1"}`)).toBe(`{"${key}":"[REDACTED]","user":"u1"}`);
+    expect(redact(`{"body":"{\\"${key}\\":1234}"}`)).toBe(`{"body":"{\\"${key}\\":\\"[REDACTED]\\"}"}`);
+  });
+
+  it('should_keep_masking_the_generic_keys_when_a_stack_adds_its_own', () => {
+    expect(createFieldRedactor(['card_ref'])('{"password":"p","card_ref":"c"}')).toBe(
+      '{"password":"[REDACTED]","card_ref":"[REDACTED]"}'
+    );
+  });
+
+  it('should_match_a_listed_key_literally_when_it_holds_regex_characters', () => {
+    const redact = createFieldRedactor(['card.no']);
+
+    expect(redact('{"card.no":"1","cardXno":"2"}')).toBe('{"card.no":"[REDACTED]","cardXno":"2"}');
+  });
+
+  it.each([
+    ['unset', undefined, []],
+    ['empty', '', []],
+    [
+      'a comma-separated list with spaces and empty items',
+      ' card_ref, card_code ,,card_exp ',
+      ['card_ref', 'card_code', 'card_exp'],
+    ],
+  ])('should_read_the_extra_keys_when_the_setting_is_%s', (_label, value, expected) => {
+    expect(extraKeysFrom(value)).toEqual(expected);
   });
 });
 

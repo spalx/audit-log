@@ -1,7 +1,8 @@
 import { httpLogger, kafkaLogger, logger } from '@spalx/common-loggers-pkg';
 
 // The transport adapters log every request and response body in full. These fields must never reach a log file:
-// credentials, and card data (PCI DSS forbids storing a full card number, and card_number here is a Tranzila token).
+// credentials, and card data (PCI DSS forbids storing a full card number, and card_number may hold a payment gateway's
+// card token). A stack adds its own field names, such as its payment gateway's, in LOG_REDACT_EXTRA_KEYS.
 const SENSITIVE_KEYS = [
   'access_token',
   'refresh_token',
@@ -9,11 +10,8 @@ const SENSITIVE_KEYS = [
   'mfa_code',
   'password',
   'card_number',
-  'ccno',
   'cvv',
-  'mycvv',
   'exp_date',
-  'expdate',
   'expiry',
   'expire_month',
   'expire_year',
@@ -24,21 +22,38 @@ const SENSITIVE_KEYS = [
 ];
 
 const REDACTED = '[REDACTED]';
-const KEYS = SENSITIVE_KEYS.join('|');
 const NUMBER = '-?\\d[\\d.eE+-]*';
-// "key":"value" or "key":123, as the payload itself is logged.
-const PLAIN_FIELD = new RegExp(`"(${KEYS})"\\s*:\\s*(?:"(?:[^"\\\\]|\\\\.)*"|${NUMBER})`, 'g');
-// \"key\":\"value\", as it appears when a payload is nested inside another JSON string.
-const ESCAPED_FIELD = new RegExp(`\\\\"(${KEYS})\\\\"\\s*:\\s*(?:\\\\"(?:[^"\\\\]|\\\\[^"])*?\\\\"|${NUMBER})`, 'g');
+
+/** The field names in a comma-separated setting, such as LOG_REDACT_EXTRA_KEYS. */
+export function extraKeysFrom(value: string | undefined): string[] {
+  return (value ?? '')
+    .split(',')
+    .map((key) => key.trim())
+    .filter((key) => key !== '');
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Masks the value of every generic sensitive key, and of each extra key, in a log line. */
+export function createFieldRedactor(extraKeys: string[]): (line: string) => string {
+  const keys = [...SENSITIVE_KEYS, ...extraKeys].map(escapeRegExp).join('|');
+  // "key":"value" or "key":123, as the payload itself is logged.
+  const plainField = new RegExp(`"(${keys})"\\s*:\\s*(?:"(?:[^"\\\\]|\\\\.)*"|${NUMBER})`, 'g');
+  // \"key\":\"value\", as it appears when a payload is nested inside another JSON string.
+  const escapedField = new RegExp(`\\\\"(${keys})\\\\"\\s*:\\s*(?:\\\\"(?:[^"\\\\]|\\\\[^"])*?\\\\"|${NUMBER})`, 'g');
+
+  return (line) =>
+    line
+      .replace(escapedField, (_, key: string) => `\\"${key}\\":\\"${REDACTED}\\"`)
+      .replace(plainField, (_, key: string) => `"${key}":"${REDACTED}"`);
+}
+
+export const redactSensitiveFields = createFieldRedactor(extraKeysFrom(process.env.LOG_REDACT_EXTRA_KEYS));
 
 // The line winston writes: set by the logger's printf format, before any transport format runs.
 const MESSAGE = Symbol.for('message');
-
-export function redactSensitiveFields(line: string): string {
-  return line
-    .replace(ESCAPED_FIELD, (_, key: string) => `\\"${key}\\":\\"${REDACTED}\\"`)
-    .replace(PLAIN_FIELD, (_, key: string) => `"${key}":"${REDACTED}"`);
-}
 
 /**
  * Redacts sensitive fields from every line the shared loggers write. The loggers come from @spalx/common-loggers-pkg,

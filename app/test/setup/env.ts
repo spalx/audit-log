@@ -11,7 +11,7 @@ const transportPublicKey = transportKey.publicKey
 // set are kept, so the integration global setup can supply the real database connection.
 const TEST_ENV: Record<string, string> = {
   NODE_ENV: 'test',
-  TZ: 'Asia/Jerusalem',
+  TZ: 'America/New_York',
   PORT: '3050',
   HOST: 'audit-log',
   DB_HOST: 'localhost',
